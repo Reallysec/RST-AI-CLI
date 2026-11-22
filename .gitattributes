@@ -1,0 +1,3 @@
+# Run inside Linux containers (see .github/assets/demo/render.sh); CRLF breaks bash.
+*.sh   text eol=lf
+*.tape text eol=lf

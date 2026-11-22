@@ -1,0 +1,54 @@
+{
+  "name": "rstcli registry drift check",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "0 9 * * *" }]
+        }
+      },
+      "name": "Every day 09:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "command": "cd /opt/rst-cli-helper && npm run -s check:registry -- --json || true"
+      },
+      "name": "Run check:registry",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Notify only when the set of findings changes, so one vendor change is one message, not one a day.\nconst out = $input.first().json;\nlet report;\ntry {\n  report = JSON.parse(String(out.stdout).trim().split('\\n').pop());\n} catch (e) {\n  const tail = String(out.stderr || out.stdout || '').slice(-500);\n  report = { ok: false, findings: [{ id: 'check', level: 'fail', msg: `检查脚本没有输出 JSON（exit ${out.exitCode}）：${tail}` }] };\n}\nconst state = $getWorkflowStaticData('global');\nconst fingerprint = JSON.stringify(report.findings);\nif (state.last === fingerprint || (state.last === undefined && report.ok)) {\n  state.last = fingerprint;\n  return [];\n}\nstate.last = fingerprint;\nconst text = report.ok\n  ? '✅ rstcli 注册表检查恢复正常：所有工具与厂商一致'\n  : [\n      report.findings.some((f) => f.id === 'check') ? '❌ rstcli 注册表检查没跑起来' : `⚠️ rstcli 注册表漂移：${report.findings.length} 项`,\n      ...report.findings.map((f) => `[${f.level}] ${f.id}: ${f.msg}`),\n      '',\n      '处理：脚本类先读厂商新脚本，确认安全后 npm run check:registry -- --update-hashes；',\n      'npm / VS Code 类改 src/tools.ts，npm run registry:build 后发布 @reallysec/ai-cli-registry。',\n    ].join('\\n');\nreturn [{ json: { text } }];"
+      },
+      "name": "Diff & format",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=REPLACE_ME",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ msgtype: 'text', text: { content: $json.text } }) }}",
+        "options": {}
+      },
+      "name": "Notify (WeCom bot)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 0]
+    }
+  ],
+  "connections": {
+    "Every day 09:00": { "main": [[{ "node": "Run check:registry", "type": "main", "index": 0 }]] },
+    "Run check:registry": { "main": [[{ "node": "Diff & format", "type": "main", "index": 0 }]] },
+    "Diff & format": { "main": [[{ "node": "Notify (WeCom bot)", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}

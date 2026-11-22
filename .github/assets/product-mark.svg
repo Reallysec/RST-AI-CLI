@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>rstcli</title>
+  <!-- Product mark (2026-10-08): a terminal prompt on an RST-blue tile, with the
+       family's AI sparkle top right (same shape as the Zabbix copilot mark). -->
+  <defs>
+    <linearGradient id="rstcli-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3D9BE9"/>
+      <stop offset=".5" stop-color="#0066B3"/>
+      <stop offset="1" stop-color="#003F73"/>
+    </linearGradient>
+    <clipPath id="rstcli-clip"><rect width="128" height="128" rx="28"/></clipPath>
+  </defs>
+  <g clip-path="url(#rstcli-clip)">
+    <rect width="128" height="128" fill="url(#rstcli-tile)"/>
+    <path d="M0 128L128 0V128Z" fill="#002B52" opacity=".25"/>
+  </g>
+  <path d="M30 42L54 64L30 86" fill="none" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="62" y="80" width="36" height="12" rx="6" fill="#FFFFFF"/>
+  <path d="M100 14Q101.92 24.08 112 26Q101.92 27.92 100 38Q98.08 27.92 88 26Q98.08 24.08 100 14Z" fill="#FFFFFF"/>
+</svg>

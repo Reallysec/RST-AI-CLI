@@ -1,0 +1,20 @@
+name: registry-check
+
+# Vendors change how their tools install without telling us. Once a week,
+# compare the registry in src/tools.ts against npm, the VS Code marketplace
+# and the vendors' install scripts; a finding fails the run.
+on:
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run check:registry

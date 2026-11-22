@@ -1,0 +1,96 @@
+{
+  "name": "@reallysec/ai-cli-registry",
+  "version": "0.1.0",
+  "description": "Tool registry for @reallysec/ai-cli — refreshed by the CLI daily via `npm view`, no install needed",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [],
+  "rstcli": {
+    "schemaVersion": 1,
+    "version": "0.1.0",
+    "tools": [
+      {
+        "id": "codex",
+        "name": "OpenAI Codex CLI",
+        "kind": "npm",
+        "target": "@openai/codex",
+        "bin": "codex",
+        "mcpFile": null,
+        "docs": "https://github.com/openai/codex#readme"
+      },
+      {
+        "id": "gemini",
+        "name": "Gemini CLI",
+        "kind": "npm",
+        "target": "@google/gemini-cli",
+        "bin": "gemini",
+        "mcpFile": ".gemini\\settings.json",
+        "globalMcpFile": ".gemini\\settings.json",
+        "docs": "https://github.com/google-gemini/gemini-cli#readme",
+        "expandsEnv": true
+      },
+      {
+        "id": "qwen",
+        "name": "Qwen Code",
+        "kind": "npm",
+        "target": "@qwen-code/qwen-code",
+        "bin": "qwen",
+        "mcpFile": ".qwen\\settings.json",
+        "globalMcpFile": ".qwen\\settings.json",
+        "docs": "https://github.com/QwenLM/qwen-code#readme",
+        "expandsEnv": true
+      },
+      {
+        "id": "opencode",
+        "name": "opencode",
+        "kind": "npm",
+        "target": "opencode-ai",
+        "bin": "opencode",
+        "mcpFile": null,
+        "docs": "https://opencode.ai/docs/"
+      },
+      {
+        "id": "cline",
+        "name": "Cline (VS Code)",
+        "kind": "vscode",
+        "target": "saoudrizwan.claude-dev",
+        "mcpFile": null
+      },
+      {
+        "id": "roo-code",
+        "name": "Roo Code (VS Code)",
+        "kind": "vscode",
+        "target": "RooVeterinaryInc.roo-cline",
+        "mcpFile": null
+      },
+      {
+        "id": "cline-cli",
+        "name": "Cline CLI",
+        "kind": "npm",
+        "target": "cline",
+        "bin": "cline",
+        "mcpFile": null,
+        "docs": "https://github.com/cline/cline#readme"
+      },
+      {
+        "id": "copilot",
+        "name": "GitHub Copilot CLI",
+        "kind": "npm",
+        "target": "@github/copilot",
+        "bin": "copilot",
+        "mcpFile": null,
+        "docs": "https://github.com/github/copilot-cli#readme"
+      },
+      {
+        "id": "cursor",
+        "name": "Cursor",
+        "kind": "manual",
+        "target": "https://cursor.com/download",
+        "mcpFile": ".cursor\\mcp.json",
+        "globalMcpFile": ".cursor\\mcp.json"
+      }
+    ]
+  }
+}

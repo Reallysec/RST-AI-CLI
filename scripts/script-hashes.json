@@ -1,0 +1,57 @@
+{
+  "claude-code:win32": {
+    "sha": "cd17c6b555f761d6",
+    "hosts": [
+      "downloads.claude.ai",
+      "www.anthropic.com"
+    ]
+  },
+  "openclaw:posix": {
+    "hosts": [
+      "community.openclaw.ai",
+      "deb.nodesource.com",
+      "docs.openclaw.ai",
+      "github.com",
+      "nodejs.org",
+      "openclaw.ai",
+      "raw.githubusercontent.com",
+      "registry.npmjs.org",
+      "rpm.nodesource.com"
+    ]
+  },
+  "openclaw:win32": {
+    "hosts": [
+      "api.github.com",
+      "community.openclaw.ai",
+      "docs.openclaw.ai",
+      "git-scm.com",
+      "github.com",
+      "nodejs.org",
+      "openclaw.ai"
+    ]
+  },
+  "hermes:posix": {
+    "hosts": [
+      "api.github.com",
+      "github.com",
+      "hermes-agent.nousresearch.com",
+      "hermes-assets.nousresearch.com"
+    ]
+  },
+  "hermes:win32": {
+    "hosts": [
+      "api.github.com",
+      "github.com",
+      "hermes-assets.nousresearch.com"
+    ]
+  },
+  "claude-code:posix": {
+    "sha": "3a68d3406cf674e1",
+    "hosts": [
+      "claude.ai",
+      "code.claude.com",
+      "downloads.claude.ai",
+      "www.anthropic.com"
+    ]
+  }
+}

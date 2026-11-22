@@ -1,0 +1,42 @@
+{
+  "name": "@reallysec/ai-cli",
+  "version": "0.2.0",
+  "description": "安装 AI 编码工具并接入 RST",
+  "type": "module",
+  "bin": {
+    "rstcli": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
+  "keywords": [
+    "rst",
+    "cli",
+    "mcp",
+    "ai-agent",
+    "installer"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
+    "test": "npm run build && node --test",
+    "check:registry": "npm run build && node scripts/check-registry.mjs",
+    "registry:build": "npm run build && node scripts/build-registry.mjs",
+    "prepare": "npm run build"
+  },
+  "dependencies": {
+    "@inquirer/prompts": "^7.2.0",
+    "commander": "^12.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  },
+  "license": "MIT"
+}
