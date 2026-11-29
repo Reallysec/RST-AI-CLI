@@ -272,4 +272,5 @@ test('opencode: rst goes under `mcp` in its own shape, other keys untouched', ()
   // Comments (JSONC) do not parse as JSON: refuse rather than rewrite and lose them.
   writeFileSync(file, '{\n  // mine\n  "model": "x/y"\n}\n');
   assert.throws(() => writeMcpConfig('opencode', root, auth, [], 'project'), /not valid JSON/);
+  assert.throws(() => writeMcpConfig('opencode', root, auth, [], 'project'), /comments would be lost/);
 });

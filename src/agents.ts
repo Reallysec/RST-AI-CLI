@@ -95,6 +95,32 @@ export interface WriteResult {
   changed: boolean;
 }
 
+/** `//` or block comments: rewriting would drop them, which opencode's JSONC files rely on. */
+function looksLikeJsonc(file: string): boolean {
+  try {
+    const text = readFileSync(file, 'utf8');
+    return /^\s*\/\//m.test(text) || /\/\*/.test(text);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Why an existing config cannot be edited, or null when the file is missing
+ * or readable. Callers use this both to refuse a write and to explain a no-op.
+ */
+export function mcpReadError(toolId: string, root: string, scope: Scope): string | null {
+  const file = mcpConfigPath(toolId, root, scope);
+  if (!file || !existsSync(file)) return null;
+  const format = formatOf(toolId, file);
+  if (readMcp(file, format) !== null) return null;
+  if (format === 'toml') {
+    return t`${file} defines "${SERVER_KEY}" in a form rstcli cannot edit — remove that entry, then re-run`;
+  }
+  const comments = looksLikeJsonc(file) ? t(' (comments would be lost)') : '';
+  return t`${file} is not valid JSON${comments} — fix or move it, then re-run`;
+}
+
 /** Returns null when the tool has no MCP config this CLI knows how to write. */
 export function writeMcpConfig(
   toolId: string,
@@ -109,13 +135,7 @@ export function writeMcpConfig(
   // merging over it would silently destroy whatever they had.
   const format = formatOf(toolId, file);
   const existing = readMcp(file, format);
-  if (existing === null) {
-    throw new Error(
-      format === 'toml'
-        ? t`${file} defines "${SERVER_KEY}" in a form rstcli cannot edit — remove that entry, then re-run`
-        : t`${file} is not valid JSON — fix or move it, then re-run`,
-    );
-  }
+  if (existing === null) throw new Error(mcpReadError(toolId, root, scope)!);
   const server: McpServer = { ...buildServer(auth, capabilities), ...findTool(toolId)?.mcpExtra };
   // Re-running install must not churn the file (or pile up backups) when nothing changed.
   if (canon(existing.mcpServers?.[SERVER_KEY]) === canon(server)) {
@@ -288,10 +308,11 @@ export function inspectMcpConfig(
   const format = formatOf(toolId, file);
   const parsed = readMcp(file, format);
   if (parsed === null) {
+    const comments = format !== 'toml' && looksLikeJsonc(file) ? t(' (comments would be lost)') : '';
     findings.push(
       format === 'toml'
         ? { level: 'warn', message: t`defines "${SERVER_KEY}" in a form rstcli cannot edit — leaving it alone` }
-        : { level: 'fail', message: t('not valid JSON — the tool will ignore it, and rstcli will not overwrite it') },
+        : { level: 'fail', message: t`not valid JSON${comments} — the tool will ignore it, and rstcli will not overwrite it` },
     );
     return { toolId, scope, file, findings };
   }
@@ -305,21 +326,23 @@ export function inspectMcpConfig(
   }
   const env = server.env ?? {};
   if (env.RST_API_KEY && env.RST_API_KEY !== KEY_PLACEHOLDER) {
-    findings.push({ level: 'fail', message: t`contains a literal API key — re-run \`rstcli install ${toolId}\` to restore the \${RST_API_KEY} placeholder` });
+    // `reconnect` rewrites every scope that is actually connected. `install`
+    // defaults to global, so it leaves a stale project file untouched.
+    findings.push({ level: 'fail', message: t`contains a literal API key — run \`rstcli reconnect ${toolId}\` to restore the \${RST_API_KEY} placeholder` });
   }
   if (active.auth) {
     if (env.RST_PROJECT !== active.auth.project) {
-      findings.push({ level: 'warn', message: t`project is "${env.RST_PROJECT ?? ''}", active profile uses "${active.auth.project}" — re-run \`rstcli install ${toolId}\`` });
+      findings.push({ level: 'warn', message: t`project is "${env.RST_PROJECT ?? ''}", active profile uses "${active.auth.project}" — run \`rstcli reconnect ${toolId}\`` });
     }
     if (env.RST_API_BASE_URL !== active.auth.apiBaseUrl) {
-      findings.push({ level: 'warn', message: t`API URL is ${env.RST_API_BASE_URL ?? '(unset)'}, active profile uses ${active.auth.apiBaseUrl} — re-run \`rstcli install ${toolId}\`` });
+      findings.push({ level: 'warn', message: t`API URL is ${env.RST_API_BASE_URL ?? '(unset)'}, active profile uses ${active.auth.apiBaseUrl} — run \`rstcli reconnect ${toolId}\`` });
     }
   }
   const at = server.args.indexOf('--tools');
   const written = at >= 0 ? (server.args[at + 1] ?? '').split(',').filter(Boolean) : [];
   const wanted = [...active.capabilities].sort().join(',');
   if (active.capabilities.length && written.sort().join(',') !== wanted) {
-    findings.push({ level: 'warn', message: t`capabilities are ${written.join(',') || '(none)'}, last chosen were ${wanted} — re-run \`rstcli install ${toolId}\`` });
+    findings.push({ level: 'warn', message: t`capabilities are ${written.join(',') || '(none)'}, last chosen were ${wanted} — run \`rstcli reconnect ${toolId}\`` });
   }
   const tool = findTool(toolId);
   if (tool && tool.expandsEnv === undefined) {

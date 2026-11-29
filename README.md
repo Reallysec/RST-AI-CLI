@@ -302,7 +302,7 @@ printf '%s' "$KEY" | rstcli auth login --api-key-stdin --api-base-url https://ap
 | 结果 | 含义 | 怎么修 |
 | --- | --- | --- |
 | fail | 配置文件不是合法 JSON | 修好或移走该文件 |
-| fail | 配置里是明文 Key，而不是 `${RST_API_KEY}` | 重跑 `rstcli install <tool>` |
+| fail | 配置里是明文 Key，而不是 `${RST_API_KEY}` | `rstcli reconnect <tool>` |
 | warn | 项目或 API 地址和当前凭据不一致 | `rstcli reconnect <tool>` |
 | warn | 接入的能力和上次选择不一致 | `rstcli reconnect <tool>` |
 | warn | `rst` 条目不是 rstcli 写的 | rstcli 不会改动它，需要时手动处理 |
