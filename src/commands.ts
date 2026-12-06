@@ -52,6 +52,7 @@ import { type AiTool, TOOLS, findTool, npmName, unknownIds } from './tools.js';
 import { type Cell, bold, dim, elapsed, fail, flags, green, info, mark, ok, red, shortPath, skip, table, tally, warn, yellow } from './ui.js';
 import { describeRegistry, registryStatus } from './registry.js';
 import { fetchLatest, isOutdated, packageExists, pkg } from './version.js';
+import { type McpProbeReport, mcpHooks, scrub } from './mcp-probe.js';
 
 const MIN_NODE_MAJOR = 18;
 
@@ -370,8 +371,22 @@ export async function authLogout(opts: { yes?: boolean; name?: string; all?: boo
 
 // ---------------------------------------------------------------- list
 
-const connectionOf = (id: string, root: string, scope: Scope) =>
-  mcpConfigPath(id, root, scope) === null ? 'n/a' : isConnected(id, root, scope) ? 'yes' : 'no';
+/**
+ * `yes` means the file has our entry and this scope needs nothing else.
+ * `file` means the entry is there, but the tool still has to approve or trust
+ * it — Claude always, and Gemini / Qwen / Codex only for a project file.
+ * rstcli cannot see that in-tool step, so it does not call the entry live.
+ */
+function needsToolApproval(id: string, scope: Scope): boolean {
+  if (id === 'claude-code') return true;
+  return scope === 'project' && (id === 'gemini' || id === 'qwen' || id === 'codex');
+}
+
+const connectionOf = (id: string, root: string, scope: Scope) => {
+  if (mcpConfigPath(id, root, scope) === null) return 'n/a';
+  if (!isConnected(id, root, scope)) return 'no';
+  return needsToolApproval(id, scope) ? 'file' : 'yes';
+};
 
 export function list(opts: { json?: boolean } = {}) {
   const root = process.cwd();
@@ -393,7 +408,8 @@ export function list(opts: { json?: boolean } = {}) {
   // "n/a" stays in the JSON above; on screen a dash reads as "not applicable" without a footnote.
   // ASCII dash on purpose: "—" is double-width in CJK terminals and breaks the columns.
   // Column values stay English: they are the same words the JSON and the docs use.
-  const conn = (v: string): Cell => (v === 'yes' ? [v, green] : v === 'n/a' ? ['-', dim] : v);
+  const conn = (v: string): Cell =>
+    v === 'yes' ? [v, green] : v === 'file' ? [v, yellow] : v === 'n/a' ? ['-', dim] : v;
   table(
     ['id', 'status', 'version', 'global', 'project', 'install'],
     rows.map((r) => [
@@ -409,6 +425,7 @@ export function list(opts: { json?: boolean } = {}) {
     ]),
   );
   console.log(dim(t('\nunknown = nothing to probe (desktop app, or no `code` CLI)   - = not applicable')));
+  console.log(dim(t('yes = in the file, no further approval   file = in the file, still needs approval in the tool')));
   // The status cell is the fact; the next step only appears when a row is in that state.
   if (rows.some((r) => r.version && r.status !== 'installed' && r.status !== 'unknown')) {
     console.log(dim(t('not on PATH: npm has the package but its bin is missing — run `rstcli doctor` for the fix')));
@@ -1171,6 +1188,45 @@ function pruneState(): string[] {
   return gone;
 }
 
+/**
+ * Asks the published MCP package which tools it actually exposes. Skipped when
+ * offline, when the package is missing, or when there is nothing to authenticate
+ * with — a spawn in those cases would only hang on npm.
+ */
+async function probeServer(
+  opts: { offline?: boolean },
+  serverExists: boolean | null,
+  auth: Auth | null,
+): Promise<McpProbeReport> {
+  if (opts.offline) return { result: 'skipped', reason: 'offline', tools: [] };
+  if (serverExists === false) return { result: 'skipped', reason: 'missing', tools: [] };
+  if (serverExists !== true) return { result: 'skipped', reason: 'unknown', tools: [] };
+  if (!auth) return { result: 'skipped', reason: 'no-auth', tools: [] };
+  const npx = whichBin('npx');
+  if (!npx) return { result: 'skipped', reason: 'no-npx', tools: [] };
+  const caps = (readState()?.capabilities ?? []).filter((c) => /^[A-Za-z0-9_-]+$/.test(c));
+  const args = ['-y', MCP_PACKAGE, ...(caps.length ? ['--tools', caps.join(',')] : [])];
+  const report = await mcpHooks.probe({
+    command: npx,
+    args,
+    env: {
+      ...process.env,
+      RST_API_BASE_URL: auth.apiBaseUrl,
+      RST_API_KEY: auth.apiKey,
+      RST_PROJECT: auth.project,
+    },
+    timeoutMs: 8_000,
+    secrets: [auth.apiKey],
+  });
+  // The hook is supposed to scrub. Do it again here so a stub or a future
+  // caller cannot put the saved key on the screen.
+  return {
+    ...report,
+    tools: report.tools.map((name) => scrub(name, [auth.apiKey])),
+    ...(report.error ? { error: scrub(report.error, [auth.apiKey]) } : {}),
+  };
+}
+
 export async function doctor(opts: { offline?: boolean; json?: boolean } = {}) {
   let problems = 0;
   // The closing line counts warnings from this run. warn() is process-global.
@@ -1192,6 +1248,7 @@ export async function doctor(opts: { offline?: boolean; json?: boolean } = {}) {
     SCOPES.map((s) => inspectMcpConfig(tool.id, root, s, active)).filter((c): c is ConfigReport => c !== null),
   );
   const configProblems = configs.filter((c) => c.findings.some((f) => f.level === 'fail')).length;
+  const probe = await probeServer(opts, serverExists, auth);
 
   if (opts.json) {
     const npmBin = whichBin('npm');
@@ -1201,7 +1258,11 @@ export async function doctor(opts: { offline?: boolean; json?: boolean } = {}) {
       node: { version: process.versions.node, ok: nodeMajor >= MIN_NODE_MAJOR },
       npm: npmBin,
       npx: npxBin,
-      mcpServer: { package: MCP_PACKAGE, onRegistry: serverExists },
+      mcpServer: {
+        package: MCP_PACKAGE,
+        onRegistry: serverExists,
+        probe: { result: probe.result, reason: probe.reason ?? null, tools: probe.tools, error: probe.error ?? null },
+      },
       registry: { ...registryStatus, tools: TOOLS.length },
       auth: auth
         ? {
@@ -1222,7 +1283,7 @@ export async function doctor(opts: { offline?: boolean; json?: boolean } = {}) {
       })),
       configs,
     };
-    const bad = !report.node.ok || !npmBin || !npxBin || configProblems > 0 || serverExists === false;
+    const bad = !report.node.ok || !npmBin || !npxBin || configProblems > 0 || serverExists === false || probe.result === 'failed';
     console.log(JSON.stringify({ ok: !bad, ...report }, null, 2));
     process.exitCode = bad ? 1 : 0;
     return;
@@ -1253,6 +1314,13 @@ export async function doctor(opts: { offline?: boolean; json?: boolean } = {}) {
   ok(describeRegistry());
   for (const r of registryStatus.rejected) warn(t`remote registry entry ignored — ${r}`);
   if (serverExists === true) ok(t`${MCP_PACKAGE} is on the registry`);
+  if (probe.result === 'ok') {
+    const listed = probe.tools.slice(0, 12).join(', ') + (probe.tools.length > 12 ? ', …' : '');
+    ok(probe.tools.length ? t`${MCP_PACKAGE} answered: ${listed}` : t`${MCP_PACKAGE} answered, and advertised no tools`);
+  } else if (probe.result === 'failed') {
+    fail(t`${MCP_PACKAGE} did not answer — ${probe.error ?? t('no response')}`);
+    problems++;
+  }
   else if (serverExists === false) {
     fail(t`${MCP_PACKAGE} is not on the npm registry — every generated config would start a server that does not exist`);
     problems++;
@@ -1292,9 +1360,14 @@ export async function doctor(opts: { offline?: boolean; json?: boolean } = {}) {
   for (const tool of present) {
     const version = installedVersion(tool);
     const scopes = SCOPES.filter((s) => isConnected(tool.id, root, s));
+    const pending = scopes.filter((s) => needsToolApproval(tool.id, s));
+    const ready = scopes.filter((s) => !needsToolApproval(tool.id, s));
     const writable = SCOPES.some((s) => mcpConfigPath(tool.id, root, s) !== null);
     const label = `${tool.id}${version ? ` ${version}` : ''}`;
-    if (scopes.length) ok(t`${label}: connected (${scopes.join(', ')})`);
+    if (pending.length && ready.length) {
+      ok(t`${label}: connected (${ready.join(', ')}); config written (${pending.join(', ')}) — approve it in the tool before it will run`);
+    } else if (pending.length) info(t`${label}: config written (${pending.join(', ')}) — approve it in the tool before it will run`);
+    else if (ready.length) ok(t`${label}: connected (${ready.join(', ')})`);
     else if (!writable) ok(t`${label}: installed — MCP config format not written by this CLI`);
     // Login (once, above) and a missing MCP package already say why connect cannot happen.
     else if (!auth || serverExists === false) info(t`${label}: installed, not connected`);

@@ -57,12 +57,13 @@ rstcli 把这些收成一个流程：
 | `cline-cli` | Cline CLI | npm `cline` | `~/.cline/data/settings/cline_mcp_settings.json` | — |
 | `openclaw` | OpenClaw | 官方安装脚本 | — | — |
 | `hermes` | Hermes Agent | 官方安装脚本 | — | — |
-| `forge` | ForgeCode | npm `@antinomyhq/forge` | — | — |
+| `forge` | ForgeCode | npm `@antinomyhq/forge` | `~/forge/.mcp.json` | —⁴ |
 | `cline` | Cline | VS Code 扩展 | — | — |
 
 ¹ Codex 只在受信任的项目里读取项目级配置。
 ² opencode 的配置可以带注释（JSONC）。已有文件里有注释时，rstcli 会拒绝改写，以免把注释弄丢。
 ³ Copilot CLI 会读取当前项目的 `.mcp.json`，也就是 Claude Code 的项目配置，两个工具写同一个文件会互相覆盖，所以 rstcli 只给 Copilot 写整机配置。对 Claude Code 用 `--scope project` 接入后，Copilot 在这个项目里也会读到那条 `rst` 配置。不过那条配置不带 Copilot 字段表里标为必填的 `tools` 字段（官方的项目级示例里同样没有），能否生效未实测。
+⁴ Forge 的项目配置也是 `.mcp.json`，和 Claude Code 同一个文件，所以只写整机的 `~/forge/.mcp.json`。厂商文档没有说明它会不会展开 `${RST_API_KEY}`，`doctor` 会提示从已经加载 Key 的 shell 启动。
 
 `—` 表示该工具用自有格式或 IDE 内部存储保存配置，rstcli 只负责安装，不猜测配置位置。
 
@@ -312,6 +313,8 @@ printf '%s' "$KEY" | rstcli auth login --api-key-stdin --api-base-url https://ap
 其他常见情况：
 
 - **`list` 显示 `not on PATH`**：工具已经用 npm 全局安装，但 npm 的全局 bin 目录不在 PATH 里。表下会提示去跑 `rstcli doctor`，那里有把这个目录加进 PATH 的具体做法。
+- **`list` 的 `yes` 和 `file`**：`yes` 表示配置已经写入，这个范围不需要再批准。`file` 表示配置已经写入，但 Claude 还要在工具里批准，Gemini / Qwen / Codex 的项目配置还要信任当前目录。rstcli 看不到工具内部的批准状态。
+- **`doctor` 会试着启动 MCP server**：包已经在 registry 上、并且已经登录时，它用保存的 Key 拉起 `@rst/mcp-server`，列出服务器实际返回的工具，然后结束进程。Key 不会出现在输出里。`--offline`、包不存在、或还没登录时不启动。服务器没有正常响应时退出码为 1。
 - **安装失败**：结果行只显示最后几行输出，完整日志在 `~/.rstcli/logs/` 下，路径会打印出来。常见错误（权限不足、包不存在、Node 版本太低、网络问题、缺少 `code` 命令）会附带下一步建议。同一次安装里失败的工具不会写入 MCP 配置；装成功的工具、以及需要手动下载的工具（如 Cursor）仍会写入。
 - **手动卸载后状态没更新**：rstcli 每次都实际探测工具是否存在，本地缓存只作参考，`doctor` 会自动清理过期记录。桌面应用这类探测不到的工具，用 `rstcli forget <tool>` 手动清除。
 

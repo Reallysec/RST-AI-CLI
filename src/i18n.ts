@@ -96,6 +96,8 @@ export const ZH: Record<string, string> = {
 
   // ---- list
   '\nunknown = nothing to probe (desktop app, or no `code` CLI)   - = not applicable': '\nunknown = 无法探测（桌面应用，或没有 `code` 命令）   - = 不适用',
+  'yes = in the file, no further approval   file = in the file, still needs approval in the tool':
+    'yes = 已写入，无需再批准   file = 已写入，还要在工具里批准',
   'not on PATH: npm has the package but its bin is missing — run `rstcli doctor` for the fix':
     '不在 PATH：npm 里已有这个包，但可执行文件不在 PATH — 运行 `rstcli doctor` 查看修法',
 
@@ -186,7 +188,8 @@ export const ZH: Record<string, string> = {
   'not valid JSON{0} — the tool will ignore it, and rstcli will not overwrite it': '不是合法 JSON{0} — 工具会忽略它，rstcli 也不会覆盖它',
   '{0} is not valid JSON{1} — fix or move it, then re-run': '{0} 不是合法 JSON{1} — 修好或移走后再运行',
   ' (comments would be lost)': '（注释会被丢掉）',
-  'not verified that {0} expands ${RST_API_KEY} from the environment — if the server cannot authenticate, that is why': '未验证 {0} 是否会从环境变量展开 ${RST_API_KEY} — 若 server 认证失败，原因在此',
+  'not verified that {0} expands ${RST_API_KEY} — launch it from a shell where the key is loaded (eval "$(rstcli env)")':
+    '未验证 {0} 是否会展开 ${RST_API_KEY} — 从已经加载 Key 的 shell 启动它（eval "$(rstcli env)"）',
   'config matches the active profile': '配置与当前 profile 一致',
   'configs': '配置',
   'drop the "rst" server from MCP configs; the tools stay installed': '从 MCP 配置里删掉 "rst" server；工具本身保留',
@@ -214,6 +217,10 @@ export const ZH: Record<string, string> = {
   '{0} is not on the npm registry — nothing was connected. The RST MCP server has to be published (or the registry mirrored) first': '{0} 不在 npm registry 上 — 没有接入任何工具。需要先发布 RST MCP server（或镜像到内网 registry）',
   'could not confirm that {0} exists on the registry — connecting anyway': '无法确认 {0} 在 registry 上（离线？）— 仍然接入',
   '{0} is on the registry': '{0} 在 registry 上',
+  '{0} answered: {1}': '{0} 已响应：{1}',
+  '{0} answered, and advertised no tools': '{0} 已响应，但没有列出工具',
+  '{0} did not answer — {1}': '{0} 没有响应 — {1}',
+  'no response': '没有响应',
   '{0} is not on the npm registry — every generated config would start a server that does not exist': '{0} 不在 npm registry 上 — 生成的每份配置都会去启动一个不存在的 server',
   '{0}: registry not reachable, existence not checked': '{0}：registry 不可达，未检查是否存在',
   'name at least one tool, or pass --all: rstcli reconnect <tools...>': '至少指定一个工具，或加 --all：rstcli reconnect <tools...>',
@@ -289,6 +296,9 @@ export const ZH: Record<string, string> = {
   '{0}: cannot be probed on this machine — `rstcli forget {1}` if it is gone': '{0}：本机无法探测 — 若已删除请 `rstcli forget {1}`',
   'no known AI tool found on this machine — run `rstcli install`': '本机没有找到任何已知 AI 工具 — 请运行 `rstcli install`',
   '{0}: connected ({1})': '{0}：已接入（{1}）',
+  '{0}: config written ({1}) — approve it in the tool before it will run': '{0}：配置已写入（{1}）— 在工具里批准后才会运行',
+  '{0}: connected ({1}); config written ({2}) — approve it in the tool before it will run':
+    '{0}：已接入（{1}）；配置已写入（{2}）— 在工具里批准后才会运行',
   '{0}: installed — MCP config format not written by this CLI': '{0}：已安装 — 其 MCP 配置格式本 CLI 不写入',
   '{0}: installed, not connected — run `rstcli install {1}`': '{0}：已安装，未接入 — 请运行 `rstcli install {1}`',
   '\n{0} problem(s) found': '\n发现 {0} 个问题',

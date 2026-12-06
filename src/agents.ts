@@ -346,7 +346,7 @@ export function inspectMcpConfig(
   }
   const tool = findTool(toolId);
   if (tool && tool.expandsEnv === undefined) {
-    findings.push({ level: 'warn', message: t`not verified that ${tool.name} expands \${RST_API_KEY} from the environment — if the server cannot authenticate, that is why` });
+    findings.push({ level: 'warn', message: t`not verified that ${tool.name} expands \${RST_API_KEY} — launch it from a shell where the key is loaded (eval "$(rstcli env)")` });
   }
   if (!findings.length) findings.push({ level: 'ok', message: t('config matches the active profile') });
   return { toolId, scope, file, findings };

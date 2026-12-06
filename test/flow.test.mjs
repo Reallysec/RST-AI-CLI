@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 import { doctor, forget, install, list, uninstall, update } from '../dist/commands.js';
+import { mcpHooks } from '../dist/mcp-probe.js';
 import { hooks, refreshCaches } from '../dist/install.js';
 import { flags } from '../dist/ui.js';
 import { setLang } from '../dist/i18n.js';
@@ -35,6 +36,7 @@ let onPath;
 let logs;
 const realLog = console.log;
 const realHooks = { ...hooks };
+const realMcpProbe = mcpHooks.probe;
 const realView = net.view;
 const realProbe = net.probe;
 
@@ -60,6 +62,11 @@ beforeEach(() => {
   net.view = async () => null;
   // The MCP server package is assumed published unless a test says otherwise.
   net.probe = async () => ({ version: '0.0.0' });
+  // doctor only spawns when the package is on the registry. A test that reaches
+  // that path has to set this; anything else must not launch npx.
+  mcpHooks.probe = async () => {
+    throw new Error('unexpected mcp probe');
+  };
   refreshCaches();
   flags.json = false;
   flags.verbose = false;
@@ -71,6 +78,7 @@ afterEach(() => {
   process.chdir(cwd);
   delete process.env.RSTCLI_HOME;
   Object.assign(hooks, realHooks);
+  mcpHooks.probe = realMcpProbe;
   net.view = realView;
   net.probe = realProbe;
   refreshCaches();
@@ -327,9 +335,9 @@ test('install --json -y prints one JSON document and nothing else', async () => 
 
 test('a failed install is not connected; a manual download still is', async () => {
   hooks.run = async (command) =>
-    command.includes('codex') || command.includes('forge') ? { code: 1, output: 'npm ERR! 404 Not Found' } : { code: 0, output: '' };
+    command.includes('codex') || command.includes('hermes') ? { code: 1, output: 'npm ERR! 404 Not Found' } : { code: 0, output: '' };
   login();
-  await install(['gemini', 'codex', 'cursor', 'forge'], { yes: true, capabilities: 'rst-search' });
+  await install(['gemini', 'codex', 'cursor', 'hermes'], { yes: true, capabilities: 'rst-search' });
   const gemini = join(home, '.gemini', 'settings.json');
   const codex = join(home, '.codex', 'config.toml');
   const cursor = join(home, '.cursor', 'mcp.json');
@@ -338,7 +346,7 @@ test('a failed install is not connected; a manual download still is', async () =
   assert.ok(existsSync(cursor));
   assert.ok(!existsSync(codex), 'a failed install must not gain an MCP config');
   assert.match(output(), /OpenAI Codex CLI: config skipped — the install did not succeed/);
-  assert.ok(!output().includes('ForgeCode: config skipped'), 'a tool with no MCP file has nothing to skip');
+  assert.ok(!output().includes('Hermes Agent: config skipped'), 'a tool with no MCP file has nothing to skip');
   assert.equal(JSON.parse(readFileSync(gemini, 'utf8')).mcpServers.rst.env.RST_API_KEY, '${RST_API_KEY}');
   assert.equal(JSON.parse(readFileSync(cursor, 'utf8')).mcpServers.rst.env.RST_PROJECT, 'proj-a');
   assert.ok(!output().includes(AUTH.apiKey));
@@ -825,6 +833,57 @@ test('doctor does not tell you to install when the MCP server package is missing
   assert.match(output(), /@rst\/mcp-server is not on the npm registry/);
   assert.match(output(), /gemini .*: installed, not connected/);
   assert.doesNotMatch(output(), /rstcli install gemini/);
+});
+
+test('doctor lists the tools the MCP server actually advertised', async () => {
+  const { pkg } = await import('../dist/version.js');
+  login();
+  net.view = async () => pkg.version;
+  net.probe = async () => ({ version: '1.2.3' });
+  mcpHooks.probe = async (spec) => {
+    assert.equal(spec.env.RST_API_KEY, AUTH.apiKey);
+    assert.ok(spec.args.includes('@rst/mcp-server'));
+    return { result: 'ok', tools: ['rst_search', 'rst_memory'] };
+  };
+  await doctor({});
+  assert.match(output(), /@rst\/mcp-server answered: rst_search, rst_memory/);
+  assert.ok(!output().includes(AUTH.apiKey));
+  assert.equal(process.exitCode, 0);
+  logs = [];
+  mcpHooks.probe = async () => ({ result: 'failed', reason: 'error', tools: [], error: `rejected ${AUTH.apiKey}` });
+  await doctor({ json: true });
+  const report = JSON.parse(output());
+  assert.equal(report.ok, false);
+  assert.equal(report.mcpServer.probe.result, 'failed');
+  assert.ok(!output().includes(AUTH.apiKey));
+  assert.equal(process.exitCode, 1);
+});
+
+test('forge is connected globally and does not share Claude\'s project file', async () => {
+  login();
+  await install(['forge'], { yes: true, capabilities: 'rst-search' });
+  const cfg = JSON.parse(readFileSync(join(home, 'forge', '.mcp.json'), 'utf8'));
+  assert.equal(cfg.mcpServers.rst.env.RST_API_KEY, '${RST_API_KEY}');
+  assert.equal(cfg.mcpServers.rst.env.RST_PROJECT, 'proj-a');
+  assert.ok(!existsSync(join(project, '.mcp.json')));
+  logs = [];
+  list();
+  assert.match(output(), /^forge\s+missing\s+-\s+yes\s+-/m);
+});
+
+test('list marks a written config that still needs an in-tool approval', async () => {
+  login();
+  onPath.add('claude');
+  onPath.add('gemini');
+  await install(['claude-code'], { yes: true, capabilities: 'rst-search' });
+  await install(['gemini'], { yes: true, scope: 'project', capabilities: 'rst-search' });
+  logs = [];
+  list({ json: true });
+  const body = JSON.parse(output());
+  assert.equal(body.tools.find((t) => t.id === 'claude-code').global, 'file');
+  assert.equal(body.tools.find((t) => t.id === 'gemini').project, 'file');
+  assert.equal(body.tools.find((t) => t.id === 'gemini').global, 'no');
+  assert.ok(!output().includes(AUTH.apiKey));
 });
 
 test('saving a new project tells you to reconnect, and a new key tells you to reload the shell', async () => {
