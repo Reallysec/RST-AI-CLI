@@ -409,6 +409,10 @@ export function list(opts: { json?: boolean } = {}) {
     ]),
   );
   console.log(dim(t('\nunknown = nothing to probe (desktop app, or no `code` CLI)   - = not applicable')));
+  // The status cell is the fact; the next step only appears when a row is in that state.
+  if (rows.some((r) => r.version && r.status !== 'installed' && r.status !== 'unknown')) {
+    console.log(dim(t('not on PATH: npm has the package but its bin is missing — run `rstcli doctor` for the fix')));
+  }
 }
 
 // ------------------------------------------------------------- install
@@ -588,6 +592,7 @@ export async function install(specs: string[], opts: InstallOptions) {
 
   const connected: string[] = [];
   const changed: string[] = [];
+  const configSkipped: string[] = [];
   const configErrors: { id: string; error: string }[] = [];
   // A config that points at a package the registry does not have can never start.
   // Better to refuse here than to let every tool report a dead server later.
@@ -602,7 +607,17 @@ export async function install(specs: string[], opts: InstallOptions) {
     }
   }
   if (connect && !serverMissing) {
+    const byId = new Map(results.map((r) => [r.tool.id, r]));
     for (const id of selected) {
+      // A failed install has nothing to attach a server to. Manual downloads
+      // (Cursor) still get a config: the app is installed by the user, not by us.
+      if (byId.get(id)?.status === 'failed') {
+        if (mcpConfigPath(id, process.cwd(), scope)) {
+          configSkipped.push(id);
+          say(dim(t`${findTool(id)!.name}: config skipped — the install did not succeed`));
+        }
+        continue;
+      }
       try {
         const r = writeMcpConfig(id, process.cwd(), auth!, capabilities, scope);
         if (!r) continue;
@@ -632,23 +647,36 @@ export async function install(specs: string[], opts: InstallOptions) {
     results,
     'installed',
     started,
-    { connected, changed, configErrors, serverMissing, ...(configErrors.length || serverMissing ? { ok: false } : {}) },
+    {
+      connected,
+      changed,
+      configErrors,
+      serverMissing,
+      ...(configSkipped.length ? { configSkipped } : {}),
+      ...(configErrors.length || serverMissing ? { ok: false } : {}),
+    },
     changed.length ? [t`${changed.length} connected`] : connected.length ? [t`${connected.length} already connected`] : [],
   );
   if (configErrors.length || serverMissing) process.exitCode = 1;
   if (connect && changed.length) {
-    say(
-      t('\nthe generated config reads the key from the environment, so export it:'),
-      process.platform === 'win32' ? '  $env:RST_API_KEY = "..."   # PowerShell' : '  export RST_API_KEY=...',
-    );
-    // Only mention the approval step for tools that were actually selected.
+    // `export RST_API_KEY=...` used to be copied literally. `rstcli env` prints the saved key.
+    const reload =
+      process.platform === 'win32'
+        ? 'rstcli env | Out-String | Invoke-Expression'
+        : 'eval "$(rstcli env)"';
+    say(t('\nthe generated config reads the key from the environment. Load it in this shell with:'), `  ${reload}`);
+    // Approval only for tools whose config was just written. A failed install has no file to approve.
+    const wrote = new Set(selected.filter((id) => changed.includes(mcpConfigPath(id, process.cwd(), scope) ?? '')));
     const steps: string[] = [];
-    if (selected.includes('claude-code')) {
+    if (wrote.has('claude-code')) {
       steps.push(t('  claude-code  run `claude`, approve the "rst" server (shows as pending until then)'));
     }
-    if (scope === 'project' && selected.some((id) => id === 'gemini' || id === 'qwen')) {
+    if (scope === 'project' && (wrote.has('gemini') || wrote.has('qwen'))) {
       // Project-scoped MCP servers stay inert until the tool is told to trust them.
       steps.push(t('  gemini/qwen  trust this folder, otherwise the server stays disabled'));
+    }
+    if (scope === 'project' && wrote.has('codex')) {
+      steps.push(t('  codex        trust this project, otherwise the server stays disabled'));
     }
     if (steps.length) say(t('\nthen approve the server inside each tool once:'), ...steps);
     if (scope === 'project') say(t('\ntip: config backups land next to the file — add "*.bak-*" to .gitignore'));

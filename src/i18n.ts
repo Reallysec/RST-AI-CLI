@@ -96,6 +96,8 @@ export const ZH: Record<string, string> = {
 
   // ---- list
   '\nunknown = nothing to probe (desktop app, or no `code` CLI)   - = not applicable': '\nunknown = 无法探测（桌面应用，或没有 `code` 命令）   - = 不适用',
+  'not on PATH: npm has the package but its bin is missing — run `rstcli doctor` for the fix':
+    '不在 PATH：npm 里已有这个包，但可执行文件不在 PATH — 运行 `rstcli doctor` 查看修法',
 
   // ---- picker
   // key hints under every inquirer prompt
@@ -136,9 +138,11 @@ export const ZH: Record<string, string> = {
   'wrote {0}{1}': '已写入 {0}{1}',
   ' (backup: {0})': '（备份：{0}）',
   '\nnot logged in — nothing was connected to RST. Run `rstcli auth login`, then re-run.': '\n未登录 — 没有接入 RST。请先 `rstcli auth login`，再运行一次。',
-  '\nthe generated config reads the key from the environment, so export it:': '\n生成的配置从环境变量读取 Key，请先导出：',
+  '{0}: config skipped — the install did not succeed': '{0}：未写入配置 — 安装没有成功',
+  '\nthe generated config reads the key from the environment. Load it in this shell with:': '\n生成的配置从环境变量读取 Key。在当前 shell 里加载：',
   '  claude-code  run `claude`, approve the "rst" server (shows as pending until then)': '  claude-code  运行 `claude`，批准 "rst" server（批准前显示为 pending）',
   '  gemini/qwen  trust this folder, otherwise the server stays disabled': '  gemini/qwen  信任当前目录，否则 server 保持禁用',
+  '  codex        trust this project, otherwise the server stays disabled': '  codex        信任当前项目，否则 server 保持禁用',
   '\nthen approve the server inside each tool once:': '\n然后在每个工具里批准一次该 server：',
   '\ntip: config backups land next to the file — add "*.bak-*" to .gitignore': '\n提示：配置备份与原文件同目录 — 把 "*.bak-*" 加进 .gitignore',
 

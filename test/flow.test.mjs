@@ -319,7 +319,49 @@ test('install --json -y prints one JSON document and nothing else', async () => 
   assert.deepEqual(body.results.map((r) => [r.id, r.status]), [['gemini', 'ok'], ['codex', 'failed']]);
   assert.match(body.results[1].detail, /package not found on the registry/);
   assert.ok(body.connected.some((f) => f.endsWith('settings.json')));
+  assert.deepEqual(body.configSkipped, ['codex']);
+  assert.ok(!body.connected.some((f) => f.endsWith('config.toml')), 'a failed install must not be connected');
+  assert.ok(!existsSync(join(home, '.codex', 'config.toml')));
   assert.ok(!output().includes(AUTH.apiKey));
+});
+
+test('a failed install is not connected; a manual download still is', async () => {
+  hooks.run = async (command) =>
+    command.includes('codex') || command.includes('forge') ? { code: 1, output: 'npm ERR! 404 Not Found' } : { code: 0, output: '' };
+  login();
+  await install(['gemini', 'codex', 'cursor', 'forge'], { yes: true, capabilities: 'rst-search' });
+  const gemini = join(home, '.gemini', 'settings.json');
+  const codex = join(home, '.codex', 'config.toml');
+  const cursor = join(home, '.cursor', 'mcp.json');
+  assert.equal(process.exitCode, 1);
+  assert.ok(existsSync(gemini));
+  assert.ok(existsSync(cursor));
+  assert.ok(!existsSync(codex), 'a failed install must not gain an MCP config');
+  assert.match(output(), /OpenAI Codex CLI: config skipped — the install did not succeed/);
+  assert.ok(!output().includes('ForgeCode: config skipped'), 'a tool with no MCP file has nothing to skip');
+  assert.equal(JSON.parse(readFileSync(gemini, 'utf8')).mcpServers.rst.env.RST_API_KEY, '${RST_API_KEY}');
+  assert.equal(JSON.parse(readFileSync(cursor, 'utf8')).mcpServers.rst.env.RST_PROJECT, 'proj-a');
+  assert.ok(!output().includes(AUTH.apiKey));
+  logs = [];
+  list();
+  assert.match(output(), /^gemini\s+missing\s+-\s+yes\s+no/m);
+  assert.match(output(), /^codex\s+missing\s+-\s+no\s+no/m);
+  assert.match(output(), /^cursor\s+unknown\s+-\s+yes\s+no/m);
+  assert.ok(!existsSync(codex));
+  assert.equal(JSON.parse(readFileSync(gemini, 'utf8')).mcpServers.rst.env.RST_PROJECT, 'proj-a');
+});
+
+test('project scope names the trust step for the tools whose config was just written', async () => {
+  login();
+  onPath.add('codex');
+  onPath.add('gemini');
+  await install(['codex', 'gemini'], { yes: true, scope: 'project', capabilities: 'rst-search' });
+  assert.match(output(), /codex {8}trust this project, otherwise the server stays disabled/);
+  assert.match(output(), /gemini\/qwen {2}trust this folder, otherwise the server stays disabled/);
+  const toml = readFileSync(join(project, '.codex', 'config.toml'), 'utf8');
+  assert.match(toml, /RST_PROJECT = "proj-a"/);
+  assert.ok(!toml.includes(AUTH.apiKey));
+  assert.equal(JSON.parse(readFileSync(join(project, '.gemini', 'settings.json'), 'utf8')).mcpServers.rst.env.RST_API_KEY, '${RST_API_KEY}');
 });
 
 test('a missing `code` CLI says where to get it', async () => {
@@ -440,6 +482,8 @@ test('install -y with nothing cached connects every capability, and says so in t
   assert.equal(cfg.mcpServers.rst.args.at(-1), 'rst-search,rst-memory,rst-dataset,rst-appdev');
   assert.match(output(), /connect -> .*\(rst-search,rst-memory,rst-dataset,rst-appdev\)/);
   assert.match(output(), /1 skipped, 1 connected/);
+  assert.match(output(), /eval "\$\(rstcli env\)"|rstcli env \| Out-String \| Invoke-Expression/);
+  assert.ok(!/RST_API_KEY=\.\.\.|\$env:RST_API_KEY = "\.\.\."/.test(output()), 'the hint must not be a literal placeholder');
 });
 
 test('re-running install with the same choices changes nothing and makes no backup', async () => {
@@ -450,7 +494,7 @@ test('re-running install with the same choices changes nothing and makes no back
   await install(['gemini'], { yes: true, capabilities: 'rst-search' });
   assert.match(output(), /already up to date/);
   assert.match(output(), /1 skipped, 1 already connected/);
-  assert.ok(!output().includes('export it'), 'no post-install tips when nothing was written');
+  assert.ok(!output().includes('rstcli env'), 'no post-install tips when nothing was written');
   const files = readdirSync(join(home, '.gemini')).filter((f) => f.startsWith('settings.json.bak-'));
   assert.deepEqual(files, []);
   logs = [];
@@ -475,6 +519,7 @@ test('a package npm has but whose bin is off PATH is called out, not shown as mi
   hooks.npmVersions = () => ({ '@google/gemini-cli': '0.52.0' });
   list();
   assert.match(output(), /^gemini\s+not on PATH\s+0\.52\.0/m);
+  assert.match(output(), /not on PATH: npm has the package but its bin is missing — run `rstcli doctor`/);
   logs = [];
   await doctor({ offline: true });
   assert.match(output(), /gemini: npm has 0\.52\.0 but `gemini` is not on PATH/);

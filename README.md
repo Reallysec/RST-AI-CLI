@@ -311,8 +311,8 @@ printf '%s' "$KEY" | rstcli auth login --api-key-stdin --api-base-url https://ap
 
 其他常见情况：
 
-- **`list` 显示 `not on PATH`**：工具已经用 npm 全局安装，但 npm 的全局 bin 目录不在 PATH 里。`doctor` 会给出修复方法。
-- **安装失败**：结果行只显示最后几行输出，完整日志在 `~/.rstcli/logs/` 下，路径会打印出来。常见错误（权限不足、包不存在、Node 版本太低、网络问题、缺少 `code` 命令）会附带下一步建议。
+- **`list` 显示 `not on PATH`**：工具已经用 npm 全局安装，但 npm 的全局 bin 目录不在 PATH 里。表下会提示去跑 `rstcli doctor`，那里有把这个目录加进 PATH 的具体做法。
+- **安装失败**：结果行只显示最后几行输出，完整日志在 `~/.rstcli/logs/` 下，路径会打印出来。常见错误（权限不足、包不存在、Node 版本太低、网络问题、缺少 `code` 命令）会附带下一步建议。同一次安装里失败的工具不会写入 MCP 配置；装成功的工具、以及需要手动下载的工具（如 Cursor）仍会写入。
 - **手动卸载后状态没更新**：rstcli 每次都实际探测工具是否存在，本地缓存只作参考，`doctor` 会自动清理过期记录。桌面应用这类探测不到的工具，用 `rstcli forget <tool>` 手动清除。
 
 ## 在脚本和 CI 中使用
