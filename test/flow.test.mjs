@@ -895,7 +895,7 @@ test('saving a new project tells you to reconnect, and a new key tells you to re
   await authLogin({ apiBaseUrl: AUTH.apiBaseUrl, apiKey: 'sk-new-key-value-9999', project: 'proj-b', verify: false });
   assert.match(output(), /previous project or API URL/);
   assert.match(output(), /rstcli reconnect --all/);
-  assert.match(output(), /eval "\$\(rstcli env\)"/);
+  assert.match(output(), /eval "\$\(rstcli env\)"|rstcli env \| Out-String \| Invoke-Expression/);
   assert.ok(!output().includes('sk-new-key-value-9999'));
   assert.ok(!output().includes(AUTH.apiKey));
 });
@@ -911,7 +911,7 @@ test('auth use names the key reload when the other profile has a different key',
   logs = [];
   await authUse('b');
   assert.match(output(), /previous profile/);
-  assert.match(output(), /eval "\$\(rstcli env\)"/);
+  assert.match(output(), /eval "\$\(rstcli env\)"|rstcli env \| Out-String \| Invoke-Expression/);
   assert.ok(!output().includes('sk-other-profile-key'));
   assert.ok(!output().includes(AUTH.apiKey));
 });

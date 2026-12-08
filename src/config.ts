@@ -8,6 +8,10 @@ import { homedir } from 'node:os';
  * the global MCP config locations, without touching the real $HOME.
  */
 export const home = () => process.env.RSTCLI_HOME || homedir();
+
+/** How to load `rstcli env` into the current shell. On Windows it prints PowerShell. */
+export const envReloadCommand = () =>
+  process.platform === 'win32' ? 'rstcli env | Out-String | Invoke-Expression' : 'eval "$(rstcli env)"';
 export const configDir = () => join(home(), '.rstcli');
 export const authFile = () => join(configDir(), 'auth.json');
 export const stateFile = () => join(configDir(), 'installed.json');

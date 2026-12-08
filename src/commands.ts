@@ -6,6 +6,7 @@ import {
   type AuthStore,
   DEFAULT_PROFILE,
   authFile,
+  envReloadCommand,
   home,
   listBackups,
   maskKey,
@@ -174,7 +175,7 @@ function warnStaleConfigs(kind: 'profile' | 'endpoint') {
 }
 
 function warnKeyReload() {
-  console.log(dim(t('saved key changed — reload this shell: eval "$(rstcli env)"')));
+  console.log(dim(t`saved key changed — reload this shell: ${envReloadCommand()}`));
 }
 
 /** Names the user typed have to be capabilities the server (or the builtin list) actually offers. */
@@ -677,10 +678,7 @@ export async function install(specs: string[], opts: InstallOptions) {
   if (configErrors.length || serverMissing) process.exitCode = 1;
   if (connect && changed.length) {
     // `export RST_API_KEY=...` used to be copied literally. `rstcli env` prints the saved key.
-    const reload =
-      process.platform === 'win32'
-        ? 'rstcli env | Out-String | Invoke-Expression'
-        : 'eval "$(rstcli env)"';
+    const reload = envReloadCommand();
     say(t('\nthe generated config reads the key from the environment. Load it in this shell with:'), `  ${reload}`);
     // Approval only for tools whose config was just written. A failed install has no file to approve.
     const wrote = new Set(selected.filter((id) => changed.includes(mcpConfigPath(id, process.cwd(), scope) ?? '')));
@@ -1333,7 +1331,7 @@ export async function doctor(opts: { offline?: boolean; json?: boolean } = {}) {
     ok(`${auth.apiBaseUrl}  profile=${store?.current}  project=${auth.project}  key=${maskKey(auth.apiKey)}`);
     if (!process.env.RST_API_KEY) warn(t('RST_API_KEY not exported — configs reference ${RST_API_KEY} at runtime'));
     else if (process.env.RST_API_KEY !== auth.apiKey) {
-      warn(t('RST_API_KEY in this shell does not match the saved key — reload it: eval "$(rstcli env)"'));
+      warn(t`RST_API_KEY in this shell does not match the saved key — reload it: ${envReloadCommand()}`);
     } else ok(t('RST_API_KEY is exported'));
   }
 

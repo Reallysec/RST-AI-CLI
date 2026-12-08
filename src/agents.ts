@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Auth } from './config.js';
-import { home, readJson, writeJson, writeText } from './config.js';
+import { envReloadCommand, home, readJson, writeJson, writeText } from './config.js';
 import { t } from './i18n.js';
 import { findTool } from './tools.js';
 
@@ -346,7 +346,7 @@ export function inspectMcpConfig(
   }
   const tool = findTool(toolId);
   if (tool && tool.expandsEnv === undefined) {
-    findings.push({ level: 'warn', message: t`not verified that ${tool.name} expands \${RST_API_KEY} — launch it from a shell where the key is loaded (eval "$(rstcli env)")` });
+    findings.push({ level: 'warn', message: t`not verified that ${tool.name} expands \${RST_API_KEY} — launch it from a shell where the key is loaded (${envReloadCommand()})` });
   }
   if (!findings.length) findings.push({ level: 'ok', message: t('config matches the active profile') });
   return { toolId, scope, file, findings };

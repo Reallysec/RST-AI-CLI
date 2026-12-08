@@ -188,8 +188,8 @@ export const ZH: Record<string, string> = {
   'not valid JSON{0} — the tool will ignore it, and rstcli will not overwrite it': '不是合法 JSON{0} — 工具会忽略它，rstcli 也不会覆盖它',
   '{0} is not valid JSON{1} — fix or move it, then re-run': '{0} 不是合法 JSON{1} — 修好或移走后再运行',
   ' (comments would be lost)': '（注释会被丢掉）',
-  'not verified that {0} expands ${RST_API_KEY} — launch it from a shell where the key is loaded (eval "$(rstcli env)")':
-    '未验证 {0} 是否会展开 ${RST_API_KEY} — 从已经加载 Key 的 shell 启动它（eval "$(rstcli env)"）',
+  'not verified that {0} expands ${RST_API_KEY} — launch it from a shell where the key is loaded ({1})':
+    '未验证 {0} 是否会展开 ${RST_API_KEY} — 从已经加载 Key 的 shell 启动它（{1}）',
   'config matches the active profile': '配置与当前 profile 一致',
   'configs': '配置',
   'drop the "rst" server from MCP configs; the tools stay installed': '从 MCP 配置里删掉 "rst" server；工具本身保留',
@@ -286,9 +286,9 @@ export const ZH: Record<string, string> = {
   'node {0} (need >= {1})': 'node {0}（需要 >= {1}）',
   '{0} not found on PATH': 'PATH 里找不到 {0}',
   'no credentials at {0} — run `rstcli auth login` to connect tools': '{0} 没有凭据 — 接入工具前请运行 `rstcli auth login`',
-  'RST_API_KEY in this shell does not match the saved key — reload it: eval "$(rstcli env)"': '当前 shell 的 RST_API_KEY 与已保存的 Key 不一致 — 重新载入：eval "$(rstcli env)"',
+  'RST_API_KEY in this shell does not match the saved key — reload it: {0}': '当前 shell 的 RST_API_KEY 与已保存的 Key 不一致 — 重新载入：{0}',
   '{0} connected tool(s) still have the previous project or API URL — run `rstcli reconnect --all`': '{0} 个已接入工具仍是之前的项目或 API 地址 — 运行 `rstcli reconnect --all`',
-  'saved key changed — reload this shell: eval "$(rstcli env)"': '保存的 Key 已更换 — 在当前 shell 重新载入：eval "$(rstcli env)"',
+  'saved key changed — reload this shell: {0}': '保存的 Key 已更换 — 在当前 shell 重新载入：{0}',
   '{0}: installed, not connected': '{0}：已安装，未接入',
   'RST_API_KEY is exported': 'RST_API_KEY 已导出',
   'RST_API_KEY not exported — configs reference ${RST_API_KEY} at runtime': 'RST_API_KEY 未导出 — 配置在运行时引用 ${RST_API_KEY}',
