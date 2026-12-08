@@ -151,7 +151,9 @@ export const TOOLS: AiTool[] = [
     docs: 'https://hermes-agent.nousresearch.com/docs/',
     target: 'https://hermes-agent.nousresearch.com/docs/',
     bin: 'hermes',
-    mcpFile: null, // skills-based, not mcpServers JSON
+    // ~/.hermes/config.yaml is the whole agent config, and its `env` block is
+    // not documented to expand ${VAR}. `hermes mcp add` also prompts. Leave it.
+    mcpFile: null,
     // Official channel is a vendor install script; the npm package of the same
     // name is a third-party bridge and is deliberately not used here.
     // --non-interactive skips the setup/gateway prompts and, on Linux, the
@@ -213,7 +215,11 @@ export const TOOLS: AiTool[] = [
     target: '@antinomyhq/forge',
     docs: 'https://github.com/antinomyhq/forge#readme',
     bin: 'forge',
-    mcpFile: null, // own config format
+    // Project `.mcp.json` is Claude Code's file; writing both would clobber one.
+    // Global path is the one the Forge README documents (checked 2026-12).
+    // ${VAR} expansion in that file is not documented — doctor warns.
+    mcpFile: null,
+    globalMcpFile: join('forge', '.mcp.json'),
   },
   {
     id: 'cursor',

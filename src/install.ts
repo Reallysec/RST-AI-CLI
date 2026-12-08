@@ -143,6 +143,16 @@ export function detect(tool: AiTool): ToolStatus {
   return whichBin(tool.bin) ? 'installed' : 'missing';
 }
 
+/**
+ * True when the tool is actually gone. An npm package whose bin directory is
+ * off PATH is still installed — `npm ls -g` can see it, and so can uninstall.
+ * 'unknown' is not gone: there is nothing to probe, so the cache must stay.
+ */
+export function goneFromMachine(tool: AiTool): boolean {
+  if (detect(tool) !== 'missing') return false;
+  return !(tool.kind === 'npm' && installedVersion(tool));
+}
+
 export const installedIds = () => TOOLS.filter((t) => detect(t) === 'installed').map((t) => t.id);
 
 // ---------------------------------------------------------------- install
@@ -280,7 +290,7 @@ export async function uninstallTool(tool: AiTool, opts: { dryRun?: boolean }): P
   if (tool.kind === 'script' || tool.kind === 'manual') {
     return { tool, status: 'manual', detail: t`remove manually — ${tool.target}` };
   }
-  if (detect(tool) === 'missing') {
+  if (goneFromMachine(tool)) {
     return { tool, status: 'skipped', detail: t('not installed') };
   }
   const command = uninstallCommand(tool);

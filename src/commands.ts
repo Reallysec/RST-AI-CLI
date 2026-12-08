@@ -6,6 +6,7 @@ import {
   type AuthStore,
   DEFAULT_PROFILE,
   authFile,
+  envReloadCommand,
   home,
   listBackups,
   maskKey,
@@ -28,6 +29,7 @@ import {
   isConnected,
   formatOf,
   mcpConfigPath,
+  mcpReadError,
   readMcp,
   removeMcpConfig,
   writeMcpConfig,
@@ -35,6 +37,7 @@ import {
 import {
   type InstallResult,
   detect,
+  goneFromMachine,
   hooks,
   installAll,
   installCommand,
@@ -50,6 +53,7 @@ import { type AiTool, TOOLS, findTool, npmName, unknownIds } from './tools.js';
 import { type Cell, bold, dim, elapsed, fail, flags, green, info, mark, ok, red, shortPath, skip, table, tally, warn, yellow } from './ui.js';
 import { describeRegistry, registryStatus } from './registry.js';
 import { fetchLatest, isOutdated, packageExists, pkg } from './version.js';
+import { type McpProbeReport, mcpHooks, scrub } from './mcp-probe.js';
 
 const MIN_NODE_MAJOR = 18;
 
@@ -159,6 +163,27 @@ function requireTty(hint: string): void {
   if (!process.stdin.isTTY) die(t`no TTY — ${hint}`);
 }
 
+/** Connected configs still embed the previous project or API URL. The key never does. */
+function warnStaleConfigs(kind: 'profile' | 'endpoint') {
+  const stale = TOOLS.filter((tool) => SCOPES.some((s) => isConnected(tool.id, process.cwd(), s)));
+  if (!stale.length) return;
+  const line =
+    kind === 'profile'
+      ? t`${stale.length} connected tool(s) still point at the previous profile — run \`rstcli reconnect --all\``
+      : t`${stale.length} connected tool(s) still have the previous project or API URL — run \`rstcli reconnect --all\``;
+  console.log(dim(line));
+}
+
+function warnKeyReload() {
+  console.log(dim(t`saved key changed — reload this shell: ${envReloadCommand()}`));
+}
+
+/** Names the user typed have to be capabilities the server (or the builtin list) actually offers. */
+function rejectUnknownCapabilities(chosen: string[], known: Set<string>) {
+  const bad = chosen.filter((c) => !known.has(c));
+  if (bad.length) die(t`unknown capability: ${bad.join(', ')} (valid: ${[...known].join(', ')})`);
+}
+
 function parseScope(value: string | undefined): Scope {
   if (!value || value === 'global') return 'global';
   if (value === 'project') return 'project';
@@ -212,6 +237,9 @@ export async function authLogin(opts: AuthLoginOptions) {
   if (!/^https?:\/\//.test(apiBaseUrl.trim())) die(t('API base URL must start with http:// or https://'));
 
   const auth: Auth = { apiBaseUrl: apiBaseUrl.trim(), apiKey: apiKey.trim(), project: project.trim() };
+  const switched = Boolean(store && store.current !== name);
+  const endpointChanged = Boolean(existing && (existing.apiBaseUrl !== auth.apiBaseUrl || existing.project !== auth.project));
+  const keyChanged = Boolean(existing && existing.apiKey !== auth.apiKey);
 
   if (opts.verify !== false) {
     const probe = await verifyAuth(auth);
@@ -229,7 +257,10 @@ export async function authLogin(opts: AuthLoginOptions) {
   writeAuthStore(next);
   console.log(t`\nsaved ${shortPath(authFile())}`);
   console.log(t`  profile ${name}  project ${auth.project}  key ${maskKey(auth.apiKey)}`);
-  if (store && store.current !== name) console.log(t`  active profile is now ${name} (was ${store.current})`);
+  if (switched) console.log(t`  active profile is now ${name} (was ${store!.current})`);
+  // The key lives in the shell, not in the MCP file. URL and project live in the file.
+  if (keyChanged) warnKeyReload();
+  if (switched || endpointChanged) warnStaleConfigs(switched ? 'profile' : 'endpoint');
 }
 
 export async function authStatus(opts: { json?: boolean; check?: boolean } = {}) {
@@ -296,10 +327,13 @@ export async function authUse(name?: string) {
     name = await select({ message: t('Active profile'), theme: KEYS_THEME, choices: names.map((n) => ({ value: n })) });
   }
   if (!store.profiles[name]) die(t`unknown profile: ${name} (have: ${names.join(', ')})`);
+  const previousName = store.current;
+  const previousAuth = store.profiles[previousName];
   writeAuthStore({ ...store, current: name });
   console.log(t`active profile is now ${name}`);
-  const stale = TOOLS.filter((tool) => SCOPES.some((s) => isConnected(tool.id, process.cwd(), s)));
-  if (stale.length) console.log(dim(t`${stale.length} connected tool(s) still point at the previous profile — run \`rstcli reconnect --all\``));
+  if (name === previousName) return;
+  if (previousAuth && store.profiles[name].apiKey !== previousAuth.apiKey) warnKeyReload();
+  warnStaleConfigs('profile');
 }
 
 export async function authLogout(opts: { yes?: boolean; name?: string; all?: boolean }) {
@@ -338,8 +372,22 @@ export async function authLogout(opts: { yes?: boolean; name?: string; all?: boo
 
 // ---------------------------------------------------------------- list
 
-const connectionOf = (id: string, root: string, scope: Scope) =>
-  mcpConfigPath(id, root, scope) === null ? 'n/a' : isConnected(id, root, scope) ? 'yes' : 'no';
+/**
+ * `yes` means the file has our entry and this scope needs nothing else.
+ * `file` means the entry is there, but the tool still has to approve or trust
+ * it — Claude always, and Gemini / Qwen / Codex only for a project file.
+ * rstcli cannot see that in-tool step, so it does not call the entry live.
+ */
+function needsToolApproval(id: string, scope: Scope): boolean {
+  if (id === 'claude-code') return true;
+  return scope === 'project' && (id === 'gemini' || id === 'qwen' || id === 'codex');
+}
+
+const connectionOf = (id: string, root: string, scope: Scope) => {
+  if (mcpConfigPath(id, root, scope) === null) return 'n/a';
+  if (!isConnected(id, root, scope)) return 'no';
+  return needsToolApproval(id, scope) ? 'file' : 'yes';
+};
 
 export function list(opts: { json?: boolean } = {}) {
   const root = process.cwd();
@@ -361,7 +409,8 @@ export function list(opts: { json?: boolean } = {}) {
   // "n/a" stays in the JSON above; on screen a dash reads as "not applicable" without a footnote.
   // ASCII dash on purpose: "—" is double-width in CJK terminals and breaks the columns.
   // Column values stay English: they are the same words the JSON and the docs use.
-  const conn = (v: string): Cell => (v === 'yes' ? [v, green] : v === 'n/a' ? ['-', dim] : v);
+  const conn = (v: string): Cell =>
+    v === 'yes' ? [v, green] : v === 'file' ? [v, yellow] : v === 'n/a' ? ['-', dim] : v;
   table(
     ['id', 'status', 'version', 'global', 'project', 'install'],
     rows.map((r) => [
@@ -377,6 +426,11 @@ export function list(opts: { json?: boolean } = {}) {
     ]),
   );
   console.log(dim(t('\nunknown = nothing to probe (desktop app, or no `code` CLI)   - = not applicable')));
+  console.log(dim(t('yes = in the file, no further approval   file = in the file, still needs approval in the tool')));
+  // The status cell is the fact; the next step only appears when a row is in that state.
+  if (rows.some((r) => r.version && r.status !== 'installed' && r.status !== 'unknown')) {
+    console.log(dim(t('not on PATH: npm has the package but its bin is missing — run `rstcli doctor` for the fix')));
+  }
 }
 
 // ------------------------------------------------------------- install
@@ -472,9 +526,7 @@ async function chooseCapabilities(
       choices: available.map((c) => ({ ...c, checked: last.has(c.value) })),
     });
   }
-  const known = new Set(available.map((c) => c.value));
-  const bad = chosen.filter((c) => !known.has(c));
-  if (bad.length) die(t`unknown capability: ${bad.join(', ')} (valid: ${[...known].join(', ')})`);
+  rejectUnknownCapabilities(chosen, new Set(available.map((c) => c.value)));
   return chosen;
 }
 
@@ -558,6 +610,7 @@ export async function install(specs: string[], opts: InstallOptions) {
 
   const connected: string[] = [];
   const changed: string[] = [];
+  const configSkipped: string[] = [];
   const configErrors: { id: string; error: string }[] = [];
   // A config that points at a package the registry does not have can never start.
   // Better to refuse here than to let every tool report a dead server later.
@@ -572,7 +625,17 @@ export async function install(specs: string[], opts: InstallOptions) {
     }
   }
   if (connect && !serverMissing) {
+    const byId = new Map(results.map((r) => [r.tool.id, r]));
     for (const id of selected) {
+      // A failed install has nothing to attach a server to. Manual downloads
+      // (Cursor) still get a config: the app is installed by the user, not by us.
+      if (byId.get(id)?.status === 'failed') {
+        if (mcpConfigPath(id, process.cwd(), scope)) {
+          configSkipped.push(id);
+          say(dim(t`${findTool(id)!.name}: config skipped — the install did not succeed`));
+        }
+        continue;
+      }
       try {
         const r = writeMcpConfig(id, process.cwd(), auth!, capabilities, scope);
         if (!r) continue;
@@ -602,23 +665,33 @@ export async function install(specs: string[], opts: InstallOptions) {
     results,
     'installed',
     started,
-    { connected, changed, configErrors, serverMissing, ...(configErrors.length || serverMissing ? { ok: false } : {}) },
-    connected.length ? [t`${connected.length} connected`] : [],
+    {
+      connected,
+      changed,
+      configErrors,
+      serverMissing,
+      ...(configSkipped.length ? { configSkipped } : {}),
+      ...(configErrors.length || serverMissing ? { ok: false } : {}),
+    },
+    changed.length ? [t`${changed.length} connected`] : connected.length ? [t`${connected.length} already connected`] : [],
   );
   if (configErrors.length || serverMissing) process.exitCode = 1;
   if (connect && changed.length) {
-    say(
-      t('\nthe generated config reads the key from the environment, so export it:'),
-      process.platform === 'win32' ? '  $env:RST_API_KEY = "..."   # PowerShell' : '  export RST_API_KEY=...',
-    );
-    // Only mention the approval step for tools that were actually selected.
+    // `export RST_API_KEY=...` used to be copied literally. `rstcli env` prints the saved key.
+    const reload = envReloadCommand();
+    say(t('\nthe generated config reads the key from the environment. Load it in this shell with:'), `  ${reload}`);
+    // Approval only for tools whose config was just written. A failed install has no file to approve.
+    const wrote = new Set(selected.filter((id) => changed.includes(mcpConfigPath(id, process.cwd(), scope) ?? '')));
     const steps: string[] = [];
-    if (selected.includes('claude-code')) {
+    if (wrote.has('claude-code')) {
       steps.push(t('  claude-code  run `claude`, approve the "rst" server (shows as pending until then)'));
     }
-    if (scope === 'project' && selected.some((id) => id === 'gemini' || id === 'qwen')) {
+    if (scope === 'project' && (wrote.has('gemini') || wrote.has('qwen'))) {
       // Project-scoped MCP servers stay inert until the tool is told to trust them.
       steps.push(t('  gemini/qwen  trust this folder, otherwise the server stays disabled'));
+    }
+    if (scope === 'project' && wrote.has('codex')) {
+      steps.push(t('  codex        trust this project, otherwise the server stays disabled'));
     }
     if (steps.length) say(t('\nthen approve the server inside each tool once:'), ...steps);
     if (scope === 'project') say(t('\ntip: config backups land next to the file — add "*.bak-*" to .gitignore'));
@@ -630,7 +703,7 @@ export async function install(specs: string[], opts: InstallOptions) {
 export async function update(ids: string[], opts: { all?: boolean; dryRun?: boolean; json?: boolean; yes?: boolean }) {
   const started = Date.now();
   jsonMode(opts);
-  const installed = TOOLS.filter((tool) => detect(tool) !== 'missing');
+  const installed = TOOLS.filter((tool) => !goneFromMachine(tool));
   const selected = await chooseTools(ids, opts.all, t('tools to update'), t('name the tools to update, or pass --all'), installed);
   requireKnownTools(selected);
 
@@ -654,7 +727,7 @@ export async function update(ids: string[], opts: { all?: boolean; dryRun?: bool
       note(tool, mark.manual, t`manual — download the current build from ${tool.target}`);
       continue;
     }
-    if (detect(tool) === 'missing') {
+    if (goneFromMachine(tool)) {
       note(tool, mark.same, t`not installed — use \`rstcli install ${tool.id}\``);
       continue;
     }
@@ -697,6 +770,15 @@ export async function update(ids: string[], opts: { all?: boolean; dryRun?: bool
     } else say(jobs.length ? t('\ndry run — nothing was changed') : t('\nnothing to update'));
     return;
   }
+  // npm upgrades run as soon as the plan is shown. Re-running a vendor install
+  // script (`curl | bash`) is the case install already makes you confirm.
+  if (jobs.some((j) => j.tool.kind === 'script' && !j.tool.updateCommand) && !opts.yes) {
+    requireTty(t('pass -y to confirm'));
+    if (!(await confirm({ message: t('Proceed?'), default: false }))) {
+      console.log(t('aborted'));
+      return;
+    }
+  }
 
   say('');
   // force: an upgrade must run even though the tool is already on PATH.
@@ -725,12 +807,16 @@ export async function uninstall(
     const configs = opts.purgeConfig
       ? SCOPES.filter((s) => isConnected(tool.id, root, s)).map((s) => mcpConfigPath(tool.id, root, s)!)
       : [];
-    return { id: tool.id, name: tool.name, command: removable ? uninstallCommand(tool) : null, target: tool.target, configs };
+    const blocked = opts.purgeConfig
+      ? SCOPES.map((s) => mcpReadError(tool.id, root, s)).filter((m): m is string => Boolean(m))
+      : [];
+    return { id: tool.id, name: tool.name, command: removable ? uninstallCommand(tool) : null, target: tool.target, configs, blocked };
   });
   say(t('\nplan:'));
   for (const p of plan) {
     say(p.command ? `  ${mark.remove} ${p.name}: ${p.command}` : `  ${mark.manual} ${p.name}: ${t`remove by hand — ${p.target}`}`);
     for (const f of p.configs) say(dim(t`      drop "${SERVER_KEY}" from ${shortPath(f)}`));
+    for (const err of p.blocked) say(`  ${mark.remove} ${p.name}: ${err}`);
   }
   if (!opts.yes && !opts.dryRun) {
     requireTty(t('pass -y to confirm'));
@@ -757,9 +843,16 @@ export async function uninstall(
   }
 
   const purged: string[] = [];
+  const blockedErrors: string[] = [];
   if (opts.purgeConfig) {
     for (const tool of tools) {
       for (const scope of SCOPES) {
+        const err = mcpReadError(tool.id, root, scope);
+        if (err) {
+          blockedErrors.push(err);
+          if (!flags.json) fail(t`${tool.name}: config not changed — ${err}`);
+          continue;
+        }
         const r = removeMcpConfig(tool.id, root, scope);
         if (!r) continue;
         purged.push(r.file);
@@ -780,7 +873,13 @@ export async function uninstall(
     });
   }
 
-  finishRun(results, 'uninstalled', started, { purged, stillInstalled: stayed.map((r) => r.tool.id) });
+  finishRun(
+    results,
+    'uninstalled',
+    started,
+    { purged, stillInstalled: stayed.map((r) => r.tool.id), ...(blockedErrors.length ? { ok: false, configErrors: blockedErrors } : {}) },
+  );
+  if (blockedErrors.length) process.exitCode = 1;
   if (stayed.length) {
     const cached = stayed.filter((r) => previous?.tools.includes(r.tool.id)).map((r) => r.tool.id);
     const manual = stayed.some((r) => r.status === 'manual');
@@ -805,26 +904,40 @@ export async function disconnect(
   const tools = opts.all ? TOOLS : ids.map((id) => findTool(id)!);
 
   const plan = tools
-    .map((tool) => ({
-      id: tool.id,
-      name: tool.name,
-      files: scopes.filter((s) => isConnected(tool.id, root, s)).map((s) => mcpConfigPath(tool.id, root, s)!),
-    }))
-    .filter((p) => p.files.length || !opts.all);
+    .map((tool) => {
+      const files: string[] = [];
+      const blocked: string[] = [];
+      for (const s of scopes) {
+        const err = mcpReadError(tool.id, root, s);
+        if (err) blocked.push(err);
+        else if (isConnected(tool.id, root, s)) files.push(mcpConfigPath(tool.id, root, s)!);
+      }
+      return { id: tool.id, name: tool.name, files, blocked };
+    })
+    .filter((p) => p.files.length || p.blocked.length || !opts.all);
   say(t('\nplan:'));
   for (const p of plan) {
-    if (!p.files.length) {
+    if (!p.files.length && !p.blocked.length) {
       say(`  ${mark.same} ${p.name}: ${t('not connected')}`);
       continue;
     }
-    say(`  ${mark.remove} ${p.name}: ${t`drop "${SERVER_KEY}" from ${p.files.length} file(s)`}`);
-    for (const f of p.files) say(dim(`      ${shortPath(f)}`));
+    if (p.files.length) {
+      say(`  ${mark.remove} ${p.name}: ${t`drop "${SERVER_KEY}" from ${p.files.length} file(s)`}`);
+      for (const f of p.files) say(dim(`      ${shortPath(f)}`));
+    }
+    for (const err of p.blocked) say(`  ${mark.remove} ${p.name}: ${err}`);
   }
   const files = plan.flatMap((p) => p.files);
+  const blocked = plan.flatMap((p) => p.blocked);
   if (!files.length || opts.dryRun) {
+    // A corrupt file is not "not connected": exit 0 here used to look like success.
+    const blockedOnly = !opts.dryRun && blocked.length > 0 && !files.length;
     if (flags.json) {
-      console.log(JSON.stringify({ ok: true, dryRun: Boolean(opts.dryRun), plan: plan.map(({ id, files }) => ({ id, files })) }, null, 2));
-    } else say(files.length ? t('\ndry run — nothing was changed') : t('\nnothing to disconnect'));
+      console.log(JSON.stringify({ ok: !blockedOnly, dryRun: Boolean(opts.dryRun), plan: plan.map(({ id, files, blocked }) => ({ id, files, blocked })) }, null, 2));
+    } else if (opts.dryRun && files.length) say(t('\ndry run — nothing was changed'));
+    else if (blockedOnly) say(t('\nnothing was changed'));
+    else say(t('\nnothing to disconnect'));
+    if (blockedOnly) process.exitCode = 1;
     return;
   }
   if (!opts.yes) {
@@ -840,16 +953,20 @@ export async function disconnect(
   const updated: string[] = [];
   for (const p of plan) {
     const tool = findTool(p.id)!;
+    if (p.blocked.length && !flags.json) {
+      for (const err of p.blocked) fail(t`${tool.name}: config not changed — ${err}`);
+    }
     if (!p.files.length) {
-      results.push({ tool, status: 'skipped', detail: t('not connected') });
+      results.push({ tool, status: p.blocked.length ? 'failed' : 'skipped', detail: p.blocked[0] ?? t('not connected') });
     } else {
       for (const scope of scopes) {
+        if (mcpReadError(p.id, root, scope)) continue;
         const r = removeMcpConfig(p.id, root, scope);
         if (!r) continue;
         updated.push(r.file);
         say(t`updated ${shortPath(r.file)}${r.backup ? dim(t` (backup: ${shortPath(r.backup)})`) : ''}`);
       }
-      results.push({ tool, status: 'ok' });
+      results.push({ tool, status: p.blocked.length ? 'failed' : 'ok', detail: p.blocked[0] });
     }
     printResult(results[results.length - 1]);
   }
@@ -872,6 +989,10 @@ export async function reconnect(
   if (!ids.length && !opts.all) die(t('name at least one tool, or pass --all: rstcli reconnect <tools...>'));
   requireKnownTools(ids);
   const capabilities = opts.capabilities ? splitList(opts.capabilities) : (readState()?.capabilities ?? []);
+  if (opts.capabilities) {
+    const available = await fetchCapabilities(auth);
+    rejectUnknownCapabilities(capabilities, new Set(available.map((c) => c.value)));
+  }
   const targets = (opts.all ? TOOLS : ids.map((id) => findTool(id)!)).flatMap((tool) =>
     scopes.filter((s) => isConnected(tool.id, root, s)).map((s) => ({ tool, scope: s, file: mcpConfigPath(tool.id, root, s)! })),
   );
@@ -916,6 +1037,11 @@ export async function reconnect(
     }
     printResult(results[results.length - 1]);
   }
+  // Otherwise the next `install -y` reloads the previous capability list and overwrites this one.
+  if (opts.capabilities && results.some((r) => r.status === 'ok' || r.status === 'skipped')) {
+    const previous = readState();
+    writeState({ tools: previous?.tools ?? [], capabilities });
+  }
   finishRun(results, 'reconnected', started, { updated });
 }
 
@@ -938,15 +1064,17 @@ export async function restore(
     const parsed = readMcp(b.path, formatOf(id, file));
     return { ...b, parses: parsed !== null, hasRst: Boolean(parsed?.mcpServers?.[SERVER_KEY]) };
   });
-  if (opts.list || flags.json) {
-    if (flags.json) console.log(JSON.stringify({ file, backups: rows }, null, 2));
+  // --json used to return here even with --latest, so the command exited 0 without writing.
+  if (flags.json && !opts.list && !opts.latest) die(t('pass --latest to restore, or --list to see the backups'));
+  if (opts.list) {
+    if (flags.json) console.log(JSON.stringify({ ok: true, restored: false, file, backups: rows }, null, 2));
     else {
       table(
         ['#', t('taken'), 'rst', t('valid'), t('backup')],
         rows.map((b, i) => [String(i + 1), b.takenAt, b.hasRst ? 'yes' : '-', b.parses ? 'yes' : ['no', red], shortPath(b.path)]),
       );
     }
-    if (opts.list || flags.json) return;
+    return;
   }
 
   let chosen = rows[0];
@@ -968,6 +1096,10 @@ export async function restore(
   }
   // The current file is backed up first, so a restore is itself undoable.
   const bak = writeText(file, readFileSync(chosen.path, 'utf8'));
+  if (flags.json) {
+    console.log(JSON.stringify({ ok: true, restored: true, file, restoredFrom: chosen.path, takenAt: chosen.takenAt, backup: bak }, null, 2));
+    return;
+  }
   ok(t`restored ${shortPath(file)} from ${chosen.takenAt}${bak ? dim(t` (previous content: ${shortPath(bak)})`) : ''}`);
 }
 
@@ -1043,7 +1175,7 @@ function pruneState(): string[] {
   if (!state?.tools?.length) return [];
   const gone = state.tools.filter((id) => {
     const tool = findTool(id);
-    return !tool || detect(tool) === 'missing';
+    return !tool || goneFromMachine(tool);
   });
   if (gone.length) {
     writeState({
@@ -1054,8 +1186,50 @@ function pruneState(): string[] {
   return gone;
 }
 
+/**
+ * Asks the published MCP package which tools it actually exposes. Skipped when
+ * offline, when the package is missing, or when there is nothing to authenticate
+ * with — a spawn in those cases would only hang on npm.
+ */
+async function probeServer(
+  opts: { offline?: boolean },
+  serverExists: boolean | null,
+  auth: Auth | null,
+): Promise<McpProbeReport> {
+  if (opts.offline) return { result: 'skipped', reason: 'offline', tools: [] };
+  if (serverExists === false) return { result: 'skipped', reason: 'missing', tools: [] };
+  if (serverExists !== true) return { result: 'skipped', reason: 'unknown', tools: [] };
+  if (!auth) return { result: 'skipped', reason: 'no-auth', tools: [] };
+  const npx = whichBin('npx');
+  if (!npx) return { result: 'skipped', reason: 'no-npx', tools: [] };
+  const caps = (readState()?.capabilities ?? []).filter((c) => /^[A-Za-z0-9_-]+$/.test(c));
+  const args = ['-y', MCP_PACKAGE, ...(caps.length ? ['--tools', caps.join(',')] : [])];
+  const report = await mcpHooks.probe({
+    command: npx,
+    args,
+    env: {
+      ...process.env,
+      RST_API_BASE_URL: auth.apiBaseUrl,
+      RST_API_KEY: auth.apiKey,
+      RST_PROJECT: auth.project,
+    },
+    timeoutMs: 8_000,
+    secrets: [auth.apiKey],
+  });
+  // The hook is supposed to scrub. Do it again here so a stub or a future
+  // caller cannot put the saved key on the screen.
+  return {
+    ...report,
+    tools: report.tools.map((name) => scrub(name, [auth.apiKey])),
+    ...(report.error ? { error: scrub(report.error, [auth.apiKey]) } : {}),
+  };
+}
+
 export async function doctor(opts: { offline?: boolean; json?: boolean } = {}) {
   let problems = 0;
+  // The closing line counts warnings from this run. warn() is process-global.
+  tally.warn = 0;
+  tally.fail = 0;
   const root = process.cwd();
   const nodeMajor = Number(process.versions.node.split('.')[0]);
   // Capped: a proxied or offline machine must not sit on this for 15 s before the useful checks.
@@ -1072,6 +1246,7 @@ export async function doctor(opts: { offline?: boolean; json?: boolean } = {}) {
     SCOPES.map((s) => inspectMcpConfig(tool.id, root, s, active)).filter((c): c is ConfigReport => c !== null),
   );
   const configProblems = configs.filter((c) => c.findings.some((f) => f.level === 'fail')).length;
+  const probe = await probeServer(opts, serverExists, auth);
 
   if (opts.json) {
     const npmBin = whichBin('npm');
@@ -1081,10 +1256,21 @@ export async function doctor(opts: { offline?: boolean; json?: boolean } = {}) {
       node: { version: process.versions.node, ok: nodeMajor >= MIN_NODE_MAJOR },
       npm: npmBin,
       npx: npxBin,
-      mcpServer: { package: MCP_PACKAGE, onRegistry: serverExists },
+      mcpServer: {
+        package: MCP_PACKAGE,
+        onRegistry: serverExists,
+        probe: { result: probe.result, reason: probe.reason ?? null, tools: probe.tools, error: probe.error ?? null },
+      },
       registry: { ...registryStatus, tools: TOOLS.length },
       auth: auth
-        ? { profile: store?.current, apiBaseUrl: auth.apiBaseUrl, project: auth.project, keyExported: Boolean(process.env.RST_API_KEY) }
+        ? {
+            profile: store?.current,
+            apiBaseUrl: auth.apiBaseUrl,
+            project: auth.project,
+            keyExported: Boolean(process.env.RST_API_KEY),
+            // null when the shell has no key. Never include either key value.
+            keyMatches: process.env.RST_API_KEY ? process.env.RST_API_KEY === auth.apiKey : null,
+          }
         : null,
       droppedFromCache: dropped,
       tools: present.map((tool) => ({
@@ -1095,7 +1281,7 @@ export async function doctor(opts: { offline?: boolean; json?: boolean } = {}) {
       })),
       configs,
     };
-    const bad = !report.node.ok || !npmBin || !npxBin || configProblems > 0 || serverExists === false;
+    const bad = !report.node.ok || !npmBin || !npxBin || configProblems > 0 || serverExists === false || probe.result === 'failed';
     console.log(JSON.stringify({ ok: !bad, ...report }, null, 2));
     process.exitCode = bad ? 1 : 0;
     return;
@@ -1103,7 +1289,9 @@ export async function doctor(opts: { offline?: boolean; json?: boolean } = {}) {
 
   console.log(t('environment'));
   // A stale CLI is a warning, never a failure — and never a reason to hang offline.
-  if (!latest) warn(t`${pkg.name} ${pkg.version} (update check skipped)`);
+  // --offline asked to skip the check; that is not itself a problem.
+  if (opts.offline) ok(t`${pkg.name} ${pkg.version} (update check skipped)`);
+  else if (!latest) warn(t`${pkg.name} ${pkg.version} (update check skipped)`);
   else if (isOutdated(pkg.version, latest)) {
     warn(t`${pkg.name} ${pkg.version} — ${latest} available: npm install -g ${pkg.name}@latest`);
   } else ok(t`${pkg.name} ${pkg.version} (latest)`);
@@ -1124,6 +1312,13 @@ export async function doctor(opts: { offline?: boolean; json?: boolean } = {}) {
   ok(describeRegistry());
   for (const r of registryStatus.rejected) warn(t`remote registry entry ignored — ${r}`);
   if (serverExists === true) ok(t`${MCP_PACKAGE} is on the registry`);
+  if (probe.result === 'ok') {
+    const listed = probe.tools.slice(0, 12).join(', ') + (probe.tools.length > 12 ? ', …' : '');
+    ok(probe.tools.length ? t`${MCP_PACKAGE} answered: ${listed}` : t`${MCP_PACKAGE} answered, and advertised no tools`);
+  } else if (probe.result === 'failed') {
+    fail(t`${MCP_PACKAGE} did not answer — ${probe.error ?? t('no response')}`);
+    problems++;
+  }
   else if (serverExists === false) {
     fail(t`${MCP_PACKAGE} is not on the npm registry — every generated config would start a server that does not exist`);
     problems++;
@@ -1131,11 +1326,13 @@ export async function doctor(opts: { offline?: boolean; json?: boolean } = {}) {
 
   console.log(t('login'));
   if (!auth) {
-    warn(t`no credentials at ${shortPath(authFile())} — tools can be installed but not connected`);
+    warn(t`no credentials at ${shortPath(authFile())} — run \`rstcli auth login\` to connect tools`);
   } else {
     ok(`${auth.apiBaseUrl}  profile=${store?.current}  project=${auth.project}  key=${maskKey(auth.apiKey)}`);
-    if (process.env.RST_API_KEY) ok(t('RST_API_KEY is exported'));
-    else warn(t('RST_API_KEY not exported — configs reference ${RST_API_KEY} at runtime'));
+    if (!process.env.RST_API_KEY) warn(t('RST_API_KEY not exported — configs reference ${RST_API_KEY} at runtime'));
+    else if (process.env.RST_API_KEY !== auth.apiKey) {
+      warn(t`RST_API_KEY in this shell does not match the saved key — reload it: ${envReloadCommand()}`);
+    } else ok(t('RST_API_KEY is exported'));
   }
 
   console.log(t('tools'));
@@ -1154,16 +1351,24 @@ export async function doctor(opts: { offline?: boolean; json?: boolean } = {}) {
       warn(t`${tool.id}: npm has ${version} but \`${tool.bin}\` is not on PATH — add npm's global bin dir (\`npm prefix -g\`/bin) to PATH`);
     }
   }
-  if (!present.length) {
+  const npmOffPath = TOOLS.some((tool) => tool.kind === 'npm' && detect(tool) === 'missing' && installedVersion(tool));
+  if (!present.length && !npmOffPath) {
     warn(t('no known AI tool found on this machine — run `rstcli install`'));
   }
   for (const tool of present) {
     const version = installedVersion(tool);
     const scopes = SCOPES.filter((s) => isConnected(tool.id, root, s));
+    const pending = scopes.filter((s) => needsToolApproval(tool.id, s));
+    const ready = scopes.filter((s) => !needsToolApproval(tool.id, s));
     const writable = SCOPES.some((s) => mcpConfigPath(tool.id, root, s) !== null);
     const label = `${tool.id}${version ? ` ${version}` : ''}`;
-    if (scopes.length) ok(t`${label}: connected (${scopes.join(', ')})`);
+    if (pending.length && ready.length) {
+      ok(t`${label}: connected (${ready.join(', ')}); config written (${pending.join(', ')}) — approve it in the tool before it will run`);
+    } else if (pending.length) info(t`${label}: config written (${pending.join(', ')}) — approve it in the tool before it will run`);
+    else if (ready.length) ok(t`${label}: connected (${ready.join(', ')})`);
     else if (!writable) ok(t`${label}: installed — MCP config format not written by this CLI`);
+    // Login (once, above) and a missing MCP package already say why connect cannot happen.
+    else if (!auth || serverExists === false) info(t`${label}: installed, not connected`);
     else warn(t`${label}: installed, not connected — run \`rstcli install ${tool.id}\``);
   }
 
