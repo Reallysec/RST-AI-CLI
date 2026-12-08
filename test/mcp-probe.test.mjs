@@ -1,6 +1,9 @@
 // The doctor probe has to speak MCP without ever printing the API key.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { probeMcpServer, pushFrames } from '../dist/mcp-probe.js';
@@ -33,6 +36,25 @@ test('an initialize error is returned with the API key scrubbed', async () => {
   assert.match(report.error, /rejected \*\*\*/);
   assert.ok(!report.error.includes(KEY));
   assert.deepEqual(report.tools, []);
+});
+
+test('a .cmd shim under a path with a space is launched (npx in C:\\Program Files)', { skip: process.platform !== 'win32' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rst probe '));
+  try {
+    const shim = join(dir, 'npx.cmd');
+    writeFileSync(shim, `@"${process.execPath}" %*\r\n`);
+    const report = await probeMcpServer({
+      command: shim,
+      args: [fake, 'ok'],
+      env: { ...process.env, RST_API_KEY: KEY },
+      timeoutMs: 5_000,
+      secrets: [KEY],
+    });
+    assert.equal(report.error, undefined);
+    assert.deepEqual(report.tools, ['rst_search', 'rst_memory']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('Content-Length frames are accepted, including a split chunk', () => {

@@ -82,7 +82,8 @@ export interface ProbeSpec {
   secrets?: string[];
 }
 
-const SAFE_ARG = /^[@A-Za-z0-9_.,:/-]+$/;
+// Backslash is allowed: Windows paths need it, and cmd.exe gives it no meaning.
+const SAFE_ARG = /^[@A-Za-z0-9_.,:/\\-]+$/;
 
 /**
  * Starts the server, speaks initialize + tools/list, then kills it.
@@ -108,8 +109,16 @@ export function probeMcpServer(spec: ProbeSpec): Promise<McpProbeReport> {
       resolve(report);
     };
     const winShim = process.platform === 'win32' && /\.(cmd|bat)$/i.test(spec.command);
+    // A .cmd shim needs cmd.exe, which splits an unquoted command at spaces
+    // (npx lives in C:\Program Files\nodejs by default). Quote it and pass one
+    // string; the args were checked against SAFE_ARG above.
+    const shimCommand = winShim ? `"${spec.command}" ${spec.args.join(' ')}` : null;
+    if (shimCommand && /["%]/.test(spec.command)) {
+      resolve({ result: 'failed', reason: 'error', tools: [], error: 'refusing to launch an unexpected command path' });
+      return;
+    }
     try {
-      child = spawn(spec.command, spec.args, {
+      child = spawn(shimCommand ?? spec.command, shimCommand ? [] : spec.args, {
         shell: winShim,
         stdio: ['pipe', 'pipe', 'pipe'],
         env: spec.env,
